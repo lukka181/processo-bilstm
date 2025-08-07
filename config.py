@@ -17,17 +17,46 @@ os.makedirs(AUGMENTED_DATA_DIR, exist_ok=True)
 os.makedirs(MODELS_DIR, exist_ok=True)
 os.makedirs(RESULTS_DIR, exist_ok=True)
 
-# Original files - corrigido para usar os arquivos fornecidos
-ORIGINAL_FILES = [
-    (os.path.join(BASE_DIR, "C:\\Users\\luizf\\OneDrive\\Documentos\\processo bilstm\\dados\\exame_2\\00001302-200219.edf"),
-     os.path.join(BASE_DIR, "C:\\Users\\luizf\\OneDrive\\Documentos\\processo bilstm\\dados\\exame_2\\00001302-200219.rml")),
+# Original files
+# Coloque seus arquivos EDF/RML em DATA_DIR/original/<qualquer_estrutura>/
+# Cada tupla é ( caminho_absoluto_edf, caminho_absoluto_rml )
+ORIGINAL_FILES = []
 
-    (os.path.join(BASE_DIR, "C:\\Users\\luizf\\OneDrive\\Documentos\\processo bilstm\\dados\\exame_3\\00101939-110925.edf"),
-     os.path.join(BASE_DIR, "C:\\Users\\luizf\\OneDrive\\Documentos\\processo bilstm\\dados\\exame_3\\00101939-110925.rml"))
-]
+def discover_original_files(search_root: str = os.path.join(DATA_DIR, "original")):
+    """Procura recursivamente por pares (EDF, RML) com o mesmo nome-base.
+    Retorna lista de tuplas (edf_path_abs, rml_path_abs).
+    """
+    pairs = []
+    if not os.path.exists(search_root):
+        return pairs
+    # Mapear basename (sem extensão) -> caminhos
+    from collections import defaultdict
+    edf_map = defaultdict(list)
+    rml_map = defaultdict(list)
+    for root, _, files in os.walk(search_root):
+        for f in files:
+            lower = f.lower()
+            if lower.endswith('.edf'):
+                key = os.path.splitext(lower)[0]
+                edf_map[key].append(os.path.join(root, f))
+            elif lower.endswith('.rml'):
+                key = os.path.splitext(lower)[0]
+                rml_map[key].append(os.path.join(root, f))
+    # Unir por chave
+    for key in sorted(set(list(edf_map.keys()) + list(rml_map.keys()))):
+        if key in edf_map and key in rml_map:
+            # Escolher o primeiro de cada (ou poderíamos validar tamanhos)
+            pairs.append((os.path.abspath(edf_map[key][0]), os.path.abspath(rml_map[key][0])))
+    return pairs
+
+def get_original_files():
+    """Retorna a lista de arquivos originais: usa ORIGINAL_FILES se preenchido; senão, tenta descobrir em DATA_DIR/original."""
+    if ORIGINAL_FILES:
+        return ORIGINAL_FILES
+    return discover_original_files()
 
 # Augmented data settings
-NUM_AUGMENTED_FILES = 50  # Não gerar arquivos aumentados para teste
+NUM_AUGMENTED_FILES = 2  # reduzido para testes rápidos
 TARGET_AUGMENTED_DURATION_SEC = 1200  # Duração alvo de cada arquivo aumentado em segundos
 
 # --- Preprocessing Settings ---
@@ -275,7 +304,7 @@ DROPOUT_RATE = 0.3
 # --- Training Settings (padrão) ---
 BATCH_SIZE = 8
 LEARNING_RATE = 0.001
-NUM_EPOCHS = 10
+NUM_EPOCHS = 3
 WEIGHT_DECAY = 1e-5
 TRAIN_VAL_SPLIT_RATIO = 0.1
 
@@ -318,7 +347,7 @@ EVENT_SPECIFIC_CONFIGS = {
         "no_event_label": NO_EVENT_LABEL_RESPIRATORY,
         "num_classes": NUM_CLASSES_RESPIRATORY,
         "simulate_data": True,
-        "num_epochs": 50,
+        "num_epochs": 3,
         "learning_rate": 0.001,
         "batch_size": 32,
         "cnn_channels": 64,
@@ -383,7 +412,7 @@ EVENT_SPECIFIC_CONFIGS = {
         "no_event_label": NO_EVENT_LABEL_CARDIAC,
         "num_classes": NUM_CLASSES_CARDIAC,
         "simulate_data": True,
-        "num_epochs": 50,
+        "num_epochs": 3,
         "learning_rate": 0.0008,
         "batch_size": 12,
         "cnn_channels": 128,
@@ -396,7 +425,7 @@ EVENT_SPECIFIC_CONFIGS = {
         "no_event_label": NO_EVENT_LABEL_SNORE,
         "num_classes": NUM_CLASSES_SNORE,
         "simulate_data": True,
-        "num_epochs": 50,
+        "num_epochs": 3,
         "learning_rate": 0.003,
         "batch_size": 32,
         "cnn_channels": 64,
@@ -423,13 +452,13 @@ def get_model_path(event_type):
     """Retorna o caminho do modelo para um tipo específico de evento"""
     event_models_dir = os.path.join(MODELS_DIR, event_type)
     os.makedirs(event_models_dir, exist_ok=True)
-    return os.path.join(event_models_dir, f"C:\\Users\\luizf\\OneDrive\\Documentos\\processo bilstm\\logica_final\\modelos\\{event_type}_model.pth")
+    return os.path.join(event_models_dir, f"{event_type}_model.pth")
 
 def get_results_path(event_type):
     """Retorna o caminho dos resultados para um tipo específico de evento"""
     event_results_dir = os.path.join(RESULTS_DIR, event_type)
     os.makedirs(event_results_dir, exist_ok=True)
-    return os.path.join(event_results_dir, f"C:\\Users\\luizf\\OneDrive\\Documentos\\processo bilstm\\logica_final\\resultados\\{event_type}_results.txt")
+    return os.path.join(event_results_dir, f"{event_type}_results.txt")
 
 def get_augmented_data_path(event_type):
     """Retorna o caminho dos dados aumentados para um tipo específico de evento"""

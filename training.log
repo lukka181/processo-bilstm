@@ -1,0 +1,56 @@
+2025-08-07 22:34:38,651 - INFO - Configurando ambiente de treinamento...
+2025-08-07 22:34:38,651 - INFO - Ambiente configurado com sucesso.
+2025-08-07 22:34:38,651 - INFO - Iniciando treinamento para: respiratory_events
+2025-08-07 22:34:38,651 - INFO - Configurações:
+2025-08-07 22:34:38,651 - INFO -   - SIMULATE_DATA: True
+2025-08-07 22:34:38,652 - INFO -   - NUM_EPOCHS: 3
+2025-08-07 22:34:38,652 - INFO -   - LEARNING_RATE: 0.001
+2025-08-07 22:34:38,652 - INFO -   - BATCH_SIZE: 32
+2025-08-07 22:34:38,652 - INFO -   - CNN_CHANNELS: 64
+2025-08-07 22:34:38,652 - INFO -   - LSTM_HIDDEN_SIZE: 128
+2025-08-07 22:34:38,652 - INFO -   - DROPOUT_RATE: 0.5
+2025-08-07 22:34:39,937 - INFO - LabelGenerator inicializado com 6 classes
+2025-08-07 22:34:40,232 - INFO - Failed to extract font properties from /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf: Can not load face (unknown file format; error code 0x2)
+2025-08-07 22:34:40,237 - INFO - generated new fontManager
+2025-08-07 22:34:40,386 - ERROR - Erro durante treinamento de respiratory_events: For exporting to EDF to work, the module edfio is needed, but it could not be imported. Use the following installation method appropriate for your environment:
+
+    pip install edfio
+    conda install -c conda-forge edfio
+2025-08-07 22:34:40,387 - ERROR - Apenas 0/1 treinamentos foram bem-sucedidos.
+2025-08-07 22:35:00,726 - INFO - Configurando ambiente de treinamento...
+2025-08-07 22:35:00,726 - INFO - Ambiente configurado com sucesso.
+2025-08-07 22:35:00,726 - INFO - Iniciando treinamento para: respiratory_events
+2025-08-07 22:35:00,726 - INFO - Configurações:
+2025-08-07 22:35:00,726 - INFO -   - SIMULATE_DATA: True
+2025-08-07 22:35:00,726 - INFO -   - NUM_EPOCHS: 3
+2025-08-07 22:35:00,726 - INFO -   - LEARNING_RATE: 0.001
+2025-08-07 22:35:00,726 - INFO -   - BATCH_SIZE: 32
+2025-08-07 22:35:00,726 - INFO -   - CNN_CHANNELS: 64
+2025-08-07 22:35:00,727 - INFO -   - LSTM_HIDDEN_SIZE: 128
+2025-08-07 22:35:00,727 - INFO -   - DROPOUT_RATE: 0.5
+2025-08-07 22:35:01,878 - INFO - LabelGenerator inicializado com 6 classes
+2025-08-07 22:35:02,231 - INFO - Extraídos 17 eventos do RML
+2025-08-07 22:35:02,231 - INFO - Contagem de eventos por tipo:
+2025-08-07 22:35:02,231 - INFO -   MixedApnea: 4
+2025-08-07 22:35:02,231 - INFO -   ObstructiveApnea: 4
+2025-08-07 22:35:02,231 - INFO -   ObstructiveHypopnea: 3
+2025-08-07 22:35:02,231 - INFO -   RelativeDesaturation: 6
+2025-08-07 22:35:02,231 - INFO - Distribuição de rótulos:
+2025-08-07 22:35:02,231 - INFO -   ObstructiveApnea (ID 0): 7 janelas
+2025-08-07 22:35:02,231 - INFO -   MixedApnea (ID 2): 6 janelas
+2025-08-07 22:35:02,231 - INFO -   ObstructiveHypopnea (ID 3): 5 janelas
+2025-08-07 22:35:02,231 - INFO -   RelativeDesaturation (ID 4): 11 janelas
+2025-08-07 22:35:02,231 - INFO -   NoEvent (ID 5): 12 janelas
+2025-08-07 22:35:02,247 - INFO - Extraídos 17 eventos do RML
+2025-08-07 22:35:02,247 - INFO - Contagem de eventos por tipo:
+2025-08-07 22:35:02,247 - INFO -   MixedApnea: 4
+2025-08-07 22:35:02,247 - INFO -   ObstructiveApnea: 4
+2025-08-07 22:35:02,247 - INFO -   ObstructiveHypopnea: 3
+2025-08-07 22:35:02,247 - INFO -   RelativeDesaturation: 6
+2025-08-07 22:35:02,247 - INFO - Distribuição de rótulos:
+2025-08-07 22:35:02,247 - INFO -   ObstructiveApnea (ID 0): 7 janelas
+2025-08-07 22:35:02,247 - INFO -   MixedApnea (ID 2): 6 janelas
+2025-08-07 22:35:02,247 - INFO -   ObstructiveHypopnea (ID 3): 5 janelas
+2025-08-07 22:35:02,247 - INFO -   RelativeDesaturation (ID 4): 11 janelas
+2025-08-07 22:35:02,247 - INFO -   NoEvent (ID 5): 12 janelas
+2025-08-07 22:35:05,602 - INFO - Todos os 1 treinamentos foram concluídos com sucesso!

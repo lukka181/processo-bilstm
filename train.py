@@ -14,6 +14,8 @@ from sklearn.metrics import classification_report, accuracy_score, precision_rec
 from collections import Counter 
 import torch.nn.functional as F
 from torch.optim.lr_scheduler import ReduceLROnPlateau # Importar o scheduler
+from sklearn.model_selection import GroupShuffleSplit
+import random
 
 # Importar as funções de carregamento e pré-processamento
 from data_loader import load_edf_file
@@ -113,23 +115,59 @@ def get_dominant_label(label_window, event_type):
     return 0 # Valor padrão se não houver rótulos
 
 
-def calculate_class_weights(labels, num_classes, min_weight=0.1, max_weight=10.0):
-    class_counts = Counter(labels)
-    total_samples = len(labels)
+def set_seed(seed: int = 42):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
 
+
+def calculate_class_weights(labels, num_classes, beta: float = 0.999, min_weight=0.1, max_weight=10.0):
+    """Calcula pesos de classe usando Effective Number of Samples (Cui et al.)."""
+    class_counts = Counter(labels)
     weights = torch.ones(num_classes, dtype=torch.float32)
 
     for i in range(num_classes):
         count = class_counts.get(i, 0)
         if count > 0:
-            weight = np.log(total_samples / count + 1)
-            weight = np.clip(weight, min_weight, max_weight)
-            weights[i] = weight
+            effective_num = (1.0 - beta**count) / (1.0 - beta)
+            weight = 1.0 / effective_num
+            weight = float(np.clip(weight, min_weight, max_weight))
         else:
-            weights[i] = min_weight  # Para classes ausentes, usamos um peso pequeno mas não zero
+            weight = max_weight
+        weights[i] = weight
 
-    weights = weights / weights.sum()  # Normaliza os pesos
+    # Normalizar por média para manter escala razoável (não somar 1)
+    weights = weights / weights.mean().clamp(min=1e-8)
     return weights
+
+
+class AugmentingDataset(torch.utils.data.Dataset):
+    """Aplica aumentação leve on-the-fly aos segmentos de treino."""
+    def __init__(self, X_tensor: torch.Tensor, y_tensor: torch.Tensor,
+                 noise_std: float = 0.02, scale_range: tuple = (0.9, 1.1)):
+        self.X = X_tensor
+        self.y = y_tensor
+        self.noise_std = noise_std
+        self.scale_range = scale_range
+
+    def __len__(self):
+        return self.X.shape[0]
+
+    def __getitem__(self, idx):
+        x = self.X[idx]
+        y = self.y[idx]
+        # Probabilistic augmentations
+        if np.random.rand() < 0.5:
+            # Scaling por canal
+            scale = np.random.uniform(self.scale_range[0], self.scale_range[1])
+            x = x * scale
+        if np.random.rand() < 0.5:
+            noise = torch.randn_like(x) * self.noise_std
+            x = x + noise
+        return x, y
 
 
 def train_model(model, train_loader, learning_rate, num_epochs, model_save_path, class_weights_tensor, event_type, val_loader=None):
@@ -140,7 +178,7 @@ def train_model(model, train_loader, learning_rate, num_epochs, model_save_path,
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model.to(device)
 
-    optimizer = optim.Adam(model.parameters(), lr=learning_rate)
+    optimizer = optim.Adam(model.parameters(), lr=learning_rate, weight_decay=config.WEIGHT_DECAY)
     # Usar FocalLoss com os pesos de classe
     criterion = FocalLoss(alpha=class_weights_tensor.to(device), gamma=2, reduction='mean')
     
@@ -148,35 +186,37 @@ def train_model(model, train_loader, learning_rate, num_epochs, model_save_path,
     epochs_no_improve = 0
     early_stop_patience = config.EARLY_STOP_PATIENCE # Definido em config.py
     scheduler = ReduceLROnPlateau(optimizer, mode='max', factor=config.LR_SCHEDULER_FACTOR, patience=config.LR_SCHEDULER_PATIENCE)
+
+    scaler = torch.cuda.amp.GradScaler(enabled=torch.cuda.is_available())
+
     for epoch in range(num_epochs):
         model.train()
         running_loss = 0.0
         all_preds = []
         all_labels = []
 
-        for inputs, labels_window in train_loader:
-            inputs, labels_window = inputs.to(device), labels_window.to(device)
-            
-            # calcular rótulo dominante
-            dominant_labels = torch.tensor(
-                [get_dominant_label(lw, event_type) for lw in labels_window],
-                dtype=torch.long
-            ).to(device)
+        for inputs, labels_batch in train_loader:
+            inputs, labels_batch = inputs.to(device), labels_batch.to(device)
 
-            optimizer.zero_grad()
-            outputs = model(inputs)
-            loss = criterion(outputs, dominant_labels)
-            loss.backward()
-            optimizer.step()
+            optimizer.zero_grad(set_to_none=True)
+            with torch.cuda.amp.autocast(enabled=torch.cuda.is_available()):
+                outputs = model(inputs)
+                loss = criterion(outputs, labels_batch)
+            scaler.scale(loss).backward()
+            # Clipping para estabilizar
+            scaler.unscale_(optimizer)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+            scaler.step(optimizer)
+            scaler.update()
 
-            running_loss += loss.item()
+            running_loss += float(loss.item())
 
             _, predicted = torch.max(outputs.data, 1)
             all_preds.extend(predicted.cpu().numpy())
-            all_labels.extend(dominant_labels.cpu().numpy())
+            all_labels.extend(labels_batch.cpu().numpy())
 
         # cálculo do loss e acurácia
-        epoch_loss = running_loss / len(train_loader)
+        epoch_loss = running_loss / max(1, len(train_loader))
         train_acc = accuracy_score(all_labels, all_preds)
 
         # calcular macro_f1
@@ -191,18 +231,15 @@ def train_model(model, train_loader, learning_rate, num_epochs, model_save_path,
             val_preds = []
             val_labels = []
             with torch.no_grad():
-                for val_inputs, val_labels_window in val_loader:
+                for val_inputs, val_labels_batch in val_loader:
                     val_inputs = val_inputs.to(device)
-                    val_dominant_labels = torch.tensor(
-                        [get_dominant_label(lw, event_type) for lw in val_labels_window],
-                        dtype=torch.long
-                    ).to(device)
+                    val_labels_batch = val_labels_batch.to(device)
 
                     outputs = model(val_inputs)
                     _, predicted = torch.max(outputs.data, 1)
 
                     val_preds.extend(predicted.cpu().numpy())
-                    val_labels.extend(val_dominant_labels.cpu().numpy())
+                    val_labels.extend(val_labels_batch.cpu().numpy())
 
             val_acc = accuracy_score(val_labels, val_preds)
             val_report = classification_report(val_labels, val_preds, output_dict=True, zero_division=0)
@@ -258,13 +295,12 @@ def evaluate_model(model, test_loader, model_path, num_classes, class_mapping, r
     with torch.no_grad():
         for inputs, labels_window in test_loader:
             inputs, labels_window = inputs.to(device), labels_window.to(device)
-            dominant_labels = torch.tensor([get_dominant_label(lw, event_type) for lw in labels_window], dtype=torch.long).to(device)
-
+            # labels_window já é o rótulo dominante de cada janela
             outputs = model(inputs)
             _, predicted = torch.max(outputs.data, 1)
 
             all_preds.extend(predicted.cpu().numpy())
-            all_labels.extend(dominant_labels.cpu().numpy())
+            all_labels.extend(labels_window.cpu().numpy())
 
     # Gerar relatório de classificação
     if event_type == "respiratory_events":
@@ -312,6 +348,8 @@ def train_model_pipeline(event_type, event_config):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Usando dispositivo: {device}")
 
+    set_seed(42)
+
     channel_mapping = event_config["channel_map"]
     common_freq = event_config["common_freq"]
     l_freq = event_config["l_freq"]
@@ -325,16 +363,21 @@ def train_model_pipeline(event_type, event_config):
     input_size_model = len(channel_mapping) # Corrigido para usar o número de canais
     
     label_generator = ImprovedLabelGenerator(event_config)
-    all_X_original = []
-    all_y_original = []
+
+    # Acumular dados por arquivo (para split por grupo)
+    X_per_file = []
+    y_per_file = []
+    file_ids = []
+    file_counter = 0
 
     # Carregar dados originais para teste de treinamento
-    for edf_path, rml_path in config.ORIGINAL_FILES:
+    for edf_path, rml_path in config.get_original_files():
         raw_data, sfreq, _ = load_edf_file(
             edf_path, channel_mapping,
             common_freq, l_freq, h_freq
         )
-        if raw_data is None: continue
+        if raw_data is None:
+            continue
 
         if event_type == "sleep_staging":
             events_or_stages = label_generator.parse_rml_sleep_stages(rml_path)
@@ -361,14 +404,17 @@ def train_model_pipeline(event_type, event_config):
             if idx < len(labels):
                 labels_full[start_sample:end_sample] = labels[idx]
 
-        if labels_full.size == 0 or labels_full.shape[0] != raw_data.shape[1]: continue
+        if labels_full.size == 0 or labels_full.shape[0] != raw_data.shape[1]:
+            continue
 
         X_file, y_file = segment_data_and_labels(
             normalize_data_by_channel(raw_data), labels_full, window_samples, config.OVERLAP_PERCENT, no_event_label, config.MIN_EVENT_RATIO, event_type
         )
         if X_file is not None and X_file.size > 0:
-            all_X_original.append(X_file)
-            all_y_original.append(y_file)
+            X_per_file.append(X_file)
+            y_per_file.append(y_file)
+            file_ids.extend([file_counter] * len(y_file))
+            file_counter += 1
 
     # Se simulate_data for True, gerar dados sintéticos
     if event_config["simulate_data"]:
@@ -376,7 +422,7 @@ def train_model_pipeline(event_type, event_config):
         augmented_data_dir = config.get_augmented_data_path(event_type)
         from data_builder import generate_augmented_data_files
         generate_augmented_data_files(
-            original_files=config.ORIGINAL_FILES,
+            original_files=config.get_original_files(),
             output_dir=augmented_data_dir,
             channel_mapping=channel_mapping,
             common_freq=common_freq,
@@ -394,12 +440,10 @@ def train_model_pipeline(event_type, event_config):
             target_augmented_duration_sec=config.TARGET_AUGMENTED_DURATION_SEC,
             no_event_ratio=config.NO_EVENT_RATIO,
             current_event_type=event_type,
-            simulate_data=True
+            simulate_data=event_config["simulate_data"]
         )
         
         # Carregar os dados aumentados para treinamento
-        all_X_augmented = []
-        all_y_augmented = []
         if os.path.exists(augmented_data_dir):
             for root, _, files in os.walk(augmented_data_dir):
                 for file in files:
@@ -411,7 +455,8 @@ def train_model_pipeline(event_type, event_config):
                             edf_path, channel_mapping,
                             common_freq, l_freq, h_freq
                         )
-                        if raw_data is None: continue
+                        if raw_data is None:
+                            continue
 
                         if event_type == "sleep_staging":
                             events_or_stages = label_generator.parse_rml_sleep_stages(rml_path)
@@ -436,57 +481,63 @@ def train_model_pipeline(event_type, event_config):
                             if idx < len(labels_aug):
                                 labels_full_aug[start_sample:end_sample] = labels_aug[idx]
 
-                        if labels_full_aug.size == 0 or labels_full_aug.shape[0] != raw_data.shape[1]: continue
+                        if labels_full_aug.size == 0 or labels_full_aug.shape[0] != raw_data.shape[1]:
+                            continue
 
                         X_file_aug, y_file_aug = segment_data_and_labels(
                             normalize_data_by_channel(raw_data), labels_full_aug, window_samples_aug, config.OVERLAP_PERCENT, no_event_label, config.MIN_EVENT_RATIO, event_type
                         )
                         if X_file_aug is not None and X_file_aug.size > 0:
-                            all_X_augmented.append(X_file_aug)
-                            all_y_augmented.append(y_file_aug)
+                            X_per_file.append(X_file_aug)
+                            y_per_file.append(y_file_aug)
+                            file_ids.extend([file_counter] * len(y_file_aug))
+                            file_counter += 1
 
-        if all_X_augmented:
-            X_combined = np.concatenate(all_X_original + all_X_augmented, axis=0)
-            y_combined = np.concatenate(all_y_original + all_y_augmented, axis=0)
-            print(f"Dados aumentados carregados. X_combined shape: {X_combined.shape}, y_combined shape: {y_combined.shape}")
-        else:
-            print("Nenhum dado aumentado válido encontrado. Usando apenas dados originais.")
-            X_combined = np.concatenate(all_X_original, axis=0)
-            y_combined = np.concatenate(all_y_original, axis=0)
+    if not X_per_file:
+        print("Nenhum dado disponível para treinamento (nem original nem simulado). Abortando este evento.")
+        return
 
-    else:
-        X_combined = np.concatenate(all_X_original, axis=0)
-        y_combined = np.concatenate(all_y_original, axis=0)
+    # Concatenar tudo e criar grupos por arquivo
+    X_combined = np.concatenate(X_per_file, axis=0)
+    y_combined = np.concatenate(y_per_file, axis=0)
+    groups = np.array(file_ids)
+    print(f"Dados combinados. X shape: {X_combined.shape}, y shape: {y_combined.shape}, num arquivos: {groups.max()+1}")
 
-    # Balanceamento de dados
-    print("Balanceando dados...")
+    # Divisão em conjuntos de treinamento e teste por arquivo (group-aware)
+    gss = GroupShuffleSplit(n_splits=1, test_size=config.TEST_SIZE, random_state=42)
+    train_idx, test_idx = next(gss.split(X_combined, y_combined, groups=groups))
+
+    X_train = X_combined[train_idx]
+    y_train = y_combined[train_idx]
+    X_test = X_combined[test_idx]
+    y_test = y_combined[test_idx]
+
+    # Balanceamento de dados no TREINO apenas
+    print("Balanceando dados de treino...")
     from data_builder import balance_segments_uniformly
-    X_balanced, y_balanced = balance_segments_uniformly(
-        X_combined, y_combined, class_mapping, no_event_label, config.NO_EVENT_RATIO
+    X_train_bal, y_train_bal = balance_segments_uniformly(
+        X_train, y_train, class_mapping, no_event_label, config.NO_EVENT_RATIO
     )
-    print(f"Dados balanceados. X_balanced shape: {X_balanced.shape}, y_balanced shape: {y_balanced.shape}")
-
-    # Divisão em conjuntos de treinamento e teste
-    from sklearn.model_selection import train_test_split
-    X_train, X_test, y_train, y_test = train_test_split(
-        X_balanced, y_balanced, test_size=config.TEST_SIZE, random_state=42, stratify=y_balanced
-    )
+    if X_train_bal.size == 0:
+        print("Aviso: Após balanceamento, não há dados de treino suficientes. Usando treino sem balanceamento.")
+        X_train_bal, y_train_bal = X_train, y_train
+    print(f"Dados de treino balanceados. X shape: {X_train_bal.shape}, y shape: {y_train_bal.shape}")
 
     # Converter para tensores PyTorch
-    X_train_tensor = torch.tensor(X_train, dtype=torch.float32)
-    y_train_tensor = torch.tensor(y_train, dtype=torch.long)
+    X_train_tensor = torch.tensor(X_train_bal, dtype=torch.float32)
+    y_train_tensor = torch.tensor(y_train_bal, dtype=torch.long)
     X_test_tensor = torch.tensor(X_test, dtype=torch.float32)
     y_test_tensor = torch.tensor(y_test, dtype=torch.long)
 
-    # Criar DataLoaders
-    train_dataset = TensorDataset(X_train_tensor, y_train_tensor)
-    train_loader = DataLoader(train_dataset, batch_size=event_config["batch_size"], shuffle=True)
+    # Criar DataLoaders (com aumentação on-the-fly no treino)
+    train_dataset = AugmentingDataset(X_train_tensor, y_train_tensor, noise_std=0.02, scale_range=(0.9, 1.1))
+    train_loader = DataLoader(train_dataset, batch_size=event_config["batch_size"], shuffle=True, drop_last=False)
 
     test_dataset = TensorDataset(X_test_tensor, y_test_tensor)
     test_loader = DataLoader(test_dataset, batch_size=event_config["batch_size"], shuffle=False)
 
-    # Calcular pesos de classe
-    class_weights = calculate_class_weights(y_train, num_classes)
+    # Calcular pesos de classe com base no TREINO balanceado
+    class_weights = calculate_class_weights(y_train_bal, num_classes)
     print(f"Pesos de classe calculados: {class_weights}")
 
     # Inicializar modelo
