@@ -22,6 +22,39 @@ os.makedirs(RESULTS_DIR, exist_ok=True)
 # Cada tupla é ( caminho_absoluto_edf, caminho_absoluto_rml )
 ORIGINAL_FILES = []
 
+def discover_original_files(search_root: str = os.path.join(DATA_DIR, "original")):
+    """Procura recursivamente por pares (EDF, RML) com o mesmo nome-base.
+    Retorna lista de tuplas (edf_path_abs, rml_path_abs).
+    """
+    pairs = []
+    if not os.path.exists(search_root):
+        return pairs
+    # Mapear basename (sem extensão) -> caminhos
+    from collections import defaultdict
+    edf_map = defaultdict(list)
+    rml_map = defaultdict(list)
+    for root, _, files in os.walk(search_root):
+        for f in files:
+            lower = f.lower()
+            if lower.endswith('.edf'):
+                key = os.path.splitext(lower)[0]
+                edf_map[key].append(os.path.join(root, f))
+            elif lower.endswith('.rml'):
+                key = os.path.splitext(lower)[0]
+                rml_map[key].append(os.path.join(root, f))
+    # Unir por chave
+    for key in sorted(set(list(edf_map.keys()) + list(rml_map.keys()))):
+        if key in edf_map and key in rml_map:
+            # Escolher o primeiro de cada (ou poderíamos validar tamanhos)
+            pairs.append((os.path.abspath(edf_map[key][0]), os.path.abspath(rml_map[key][0])))
+    return pairs
+
+def get_original_files():
+    """Retorna a lista de arquivos originais: usa ORIGINAL_FILES se preenchido; senão, tenta descobrir em DATA_DIR/original."""
+    if ORIGINAL_FILES:
+        return ORIGINAL_FILES
+    return discover_original_files()
+
 # Augmented data settings
 NUM_AUGMENTED_FILES = 2  # reduzido para testes rápidos
 TARGET_AUGMENTED_DURATION_SEC = 1200  # Duração alvo de cada arquivo aumentado em segundos

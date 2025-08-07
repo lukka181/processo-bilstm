@@ -371,7 +371,7 @@ def train_model_pipeline(event_type, event_config):
     file_counter = 0
 
     # Carregar dados originais para teste de treinamento
-    for edf_path, rml_path in config.ORIGINAL_FILES:
+    for edf_path, rml_path in config.get_original_files():
         raw_data, sfreq, _ = load_edf_file(
             edf_path, channel_mapping,
             common_freq, l_freq, h_freq
@@ -422,7 +422,7 @@ def train_model_pipeline(event_type, event_config):
         augmented_data_dir = config.get_augmented_data_path(event_type)
         from data_builder import generate_augmented_data_files
         generate_augmented_data_files(
-            original_files=config.ORIGINAL_FILES,
+            original_files=config.get_original_files(),
             output_dir=augmented_data_dir,
             channel_mapping=channel_mapping,
             common_freq=common_freq,
@@ -440,7 +440,7 @@ def train_model_pipeline(event_type, event_config):
             target_augmented_duration_sec=config.TARGET_AUGMENTED_DURATION_SEC,
             no_event_ratio=config.NO_EVENT_RATIO,
             current_event_type=event_type,
-            simulate_data=True
+            simulate_data=event_config["simulate_data"]
         )
         
         # Carregar os dados aumentados para treinamento

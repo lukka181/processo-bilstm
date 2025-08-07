@@ -39,7 +39,7 @@ def load_edf_file(edf_path, channel_map, common_freq, l_freq, h_freq):
         print(f"[DEBUG] Canais a serem carregados: {channels_to_load}")
 
         # Carregar apenas os canais necessários
-        raw = mne.io.read_raw_edf(edf_path, preload=True, include=channels_to_load, verbose=False)
+        raw = mne.io.read_raw_edf(edf_path, preload=True, include=channels_to_load, verbose=False, infer_types=True)
         print(f"[DEBUG] Canais carregados pelo MNE: {raw.ch_names}")
         sfreq = raw.info["sfreq"]
 

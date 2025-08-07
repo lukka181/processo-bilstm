@@ -449,33 +449,43 @@ def create_synthetic_rml(labels_array, rml_output_path, common_freq, window_seco
     """
     Cria um arquivo RML sintético a partir de um array de rótulos de segmentos.
     Esta função assume que cada rótulo no labels_array corresponde a uma janela de `window_seconds`.
-    
-    Args:
-        labels_array (np.ndarray): Array de rótulos (IDs de classe) para cada segmento.
-        rml_output_path (str): Caminho completo para o arquivo RML de saída.
-        common_freq (int): Frequência de amostragem comum usada para os dados.
-        window_seconds (float): Duração de cada janela em segundos.
-        class_mapping (dict): Dicionário de mapeamento de nomes de classe para IDs.
-        no_event_label (int): O rótulo numérico para 'NoEvent'.
     """
-    root = ET.Element("PatientStudy", xmlns="http://www.respironics.com/PatientStudy.xsd")
+    ns = {"ps": "http://www.respironics.com/PatientStudy.xsd"}
+    root = ET.Element("PatientStudy", xmlns=ns["ps"])
     events_elem = ET.SubElement(root, "Events")
 
-    # Inverter o mapeamento de classes para obter nomes a partir de IDs
     inv_class_mapping = {v: k for k, v in class_mapping.items()}
+
+    # Heurística para Family a partir do nome de classe
+    def family_for(name: str) -> str:
+        name_low = name.lower()
+        if any(x in name_low for x in ["apnea", "hypopnea"]):
+            return "Respiratory"
+        if "desaturation" in name_low:
+            return "SpO2"
+        if "arousal" in name_low:
+            return "Neuro"
+        if name_low in ["wake", "nonrem1", "nonrem2", "nonrem3", "rem"]:
+            return "Sleep"
+        if "leg" in name_low or "plm" in name_low:
+            return "Limb"
+        if "brux" in name_low:
+            return "EMG"
+        if "snore" in name_low:
+            return "Nasal"
+        if any(x in name_low for x in ["tachy", "brady", "pause", "arrhythm"]):
+            return "Cardiac"
+        return "Synthetic"
 
     current_time_sec = 0.0
     for i, label_id in enumerate(labels_array):
         if label_id != no_event_label:
             event_name = inv_class_mapping.get(label_id, f"UnknownEvent_{label_id}")
-            
-            # Determinar Family e Type. Isso é uma simplificação e pode precisar ser mais sofisticado.
-            # Por exemplo, usar um mapeamento predefinido para cada tipo de evento.
-            family = "Synthetic"
+            fam = family_for(event_name)
+            # Type deve ser o nome mapeado (sem espaços), tal como vem no RML real
             event_type = event_name
-
-            event_elem = ET.SubElement(events_elem, "Event", 
-                                       Family=family, 
+            event_elem = ET.SubElement(events_elem, "Event",
+                                       Family=fam,
                                        Type=event_type,
                                        Start=str(current_time_sec),
                                        Duration=str(window_seconds))
