@@ -38,6 +38,13 @@ class CNN_BiLSTM_Classifier(nn.Module):
             bidirectional=True
         )
 
+        # Atenção simples para agregação temporal (attention pooling)
+        self.attention = nn.Sequential(
+            nn.Linear(2 * lstm_hidden_size, 2 * lstm_hidden_size),
+            nn.Tanh(),
+            nn.Linear(2 * lstm_hidden_size, 1)
+        )
+
         # Camada de classificação - Melhorando a arquitetura de saída
         # A entrada para o classificador é 2 * lstm_hidden_size (bidirecional)
         self.classifier = nn.Sequential(
@@ -71,12 +78,14 @@ class CNN_BiLSTM_Classifier(nn.Module):
         # Aplicando LayerNorm após o LSTM
         lstm_out = self.layer_norm(lstm_out)
 
-        # Para classificação por janela, usamos a média dos outputs da LSTM ao longo do tempo
-        # Isso agrega a informação temporal de toda a janela em um único vetor para a classificação
-        lstm_out_mean = lstm_out.mean(dim=1)  # Redução temporal: média (B, 2*lstm_hidden_size)
+        # Attention pooling em vez de média simples
+        # lstm_out: (B, T, H2), attention_scores: (B, T, 1)
+        attention_scores = self.attention(lstm_out)
+        attention_weights = torch.softmax(attention_scores.squeeze(-1), dim=1).unsqueeze(-1)  # (B, T, 1)
+        lstm_out_weighted = (lstm_out * attention_weights).sum(dim=1)  # (B, H2)
         
         # Passando pelo classificador
-        out = self.classifier(lstm_out_mean)
+        out = self.classifier(lstm_out_weighted)
         return out
 
 # --- Bloco de Teste Opcional (Mantido do original) ---
